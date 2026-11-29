@@ -20,7 +20,7 @@ const maps = (name) => `[${name}](https://www.google.com/maps/search/?api=1&quer
 
 function answer({ content, image }, location) {
   if (image)
-    return `### What I can see\nAn illustration of a pink, many-windowed palace front. It looks like ${maps("Hawa Mahal")} in Jaipur.\n\n**Good to know**\n- Best light for photos is early morning.\n- The view from the cafés across the road is the classic one.\n- Please check current timings and ticket prices before you go.`;
+    return `### What I can see\nA tall pink sandstone facade with rows of small latticed windows, under a clear blue sky. This looks like ${maps("Hawa Mahal")} in Jaipur.\n\n**Good to know**\n- Best light for photos is early morning.\n- The view from the cafés across the road is the classic one.\n- Please check current timings and ticket prices before you go.`;
   if (location)
     return `### Food near you (location is approximate)\n- ${maps("Laxmi Misthan Bhandar")}: thali and sweets in Johari Bazaar\n- ${maps("Rawat Mishthan Bhandar")}: famous for pyaaz kachori\n- ${maps("Tapri Central")}: chai with a view`;
   if (/street food/i.test(content))
