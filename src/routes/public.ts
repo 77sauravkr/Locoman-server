@@ -1,7 +1,7 @@
-const express = require("express");
-const Trip = require("../../models/Trip");
-const { limiter } = require("../middleware/limits");
-const { HttpError, asyncHandler } = require("../middleware/errors");
+import express from "express";
+import Trip from "../../models/Trip";
+import { limiter } from "../middleware/limits";
+import { HttpError, asyncHandler } from "../middleware/errors";
 
 const router = express.Router();
 
@@ -27,4 +27,4 @@ router.get(
   }),
 );
 
-module.exports = router;
+export default router;

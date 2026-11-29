@@ -1,4 +1,4 @@
-const mongoose = require("mongoose");
+import mongoose, { type HydratedDocument, type InferSchemaType } from "mongoose";
 
 const item = new mongoose.Schema(
   { id: String, time: String, name: String, notes: String, lat: Number, lng: Number },
@@ -46,4 +46,7 @@ const tripSchema = new mongoose.Schema(
 
 tripSchema.index({ "members.user": 1 });
 
-module.exports = mongoose.model("Trip", tripSchema);
+const Trip = mongoose.model("Trip", tripSchema);
+export type TripDocument = HydratedDocument<InferSchemaType<typeof tripSchema>>;
+
+export default Trip;

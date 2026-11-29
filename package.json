@@ -2,15 +2,19 @@
   "name": "locoman-server",
   "version": "2.0.0",
   "description": "LocoMan AI travel guide API",
-  "main": "index.js",
+  "main": "dist/index.js",
   "license": "MIT",
   "engines": {
     "node": ">=20"
   },
   "scripts": {
-    "start": "node index.js",
-    "dev": "node --watch index.js",
-    "test": "node --test --test-concurrency=1 test/*.test.js"
+    "start": "node dist/index.js",
+    "dev": "tsx watch index.ts",
+    "test": "node --import tsx --test --test-concurrency=1 test/*.test.js",
+    "test:coverage": "node --import tsx --test --test-concurrency=1 --experimental-test-coverage --test-coverage-lines=90 --test-coverage-branches=78 --test-coverage-functions=85 test/*.test.js",
+    "loadtest": "node load/run.js",
+    "build": "tsc",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",
@@ -24,9 +28,21 @@
     "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^8.24.11",
-    "multer": "^2.5.0"
+    "multer": "^2.5.0",
+    "pino": "^10.4.0",
+    "pino-http": "^11.0.0"
   },
   "devDependencies": {
-    "supertest": "^7.3.2"
+    "@types/bcrypt": "^6.0.0",
+    "@types/cookie-parser": "^1.4.10",
+    "@types/cors": "^2.8.19",
+    "@types/express": "^4.17.25",
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/multer": "^2.3.0",
+    "@types/node": "^22.20.7",
+    "autocannon": "^9.0.0",
+    "supertest": "^7.3.2",
+    "tsx": "^4.23.15",
+    "typescript": "~5.9"
   }
 }

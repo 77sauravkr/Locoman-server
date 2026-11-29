@@ -21,25 +21,27 @@ no CORS is needed. API keys exist only on the server.
 
 | Part | Files | Job |
 |---|---|---|
-| Shell and routing | `App.jsx`, `lib/router.js`, `Sidebar` | Session, pages, offline mode |
+| Shell and routing | `App.tsx`, `lib/router.ts`, `Sidebar` | Session, pages, offline mode |
 | Chat | `ChatScreen`, `Composer`, `Message`, `LiveVoice` | Streaming replies, photo, voice |
 | Trips | `Trips`, `TripPage`, `Itinerary`, `TripMap`, `Budget`, `Packing`, `TripInfo`, `TripShare` | One component per tab |
 | Discover | `Discover` | AI destination ideas |
 | Account | `AuthPage`, `Account`, `Privacy`, `GoogleButton` | Sign in, recovery, deletion |
 | Pure logic (tested) | `lib/split`, `lib/ics`, `lib/route`, `lib/speech`, `lib/sse`, `lib/booking` | No React, no network |
-| Offline | `public/sw.js`, `lib/offline.js` | App shell cache and saved trips |
+| Offline | `public/sw.js`, `lib/offline.ts` | App shell cache and saved trips |
 
 ## Server (Node, Express)
 
 ```text
-index.js            entry: wires config, AI, places, Google verifier
-src/app.js          middleware and routes (dependencies injected, so tests use fakes)
-src/config.js       environment validation
-src/db.js           connection that retries per request (serverless safe)
+index.ts            entry: wires config, AI, places, Google verifier
+src/app.ts          middleware and routes (dependencies injected, so tests use fakes)
+src/config.ts       environment validation
+src/openapi.ts      API contract, served at /api/docs
+src/lib/logger.ts   JSON logs with request ids
+src/db.ts           connection that retries per request (serverless safe)
 src/middleware/     auth, rate limits and daily quota, errors
 src/routes/         auth, chats, trips, places
 src/services/       ai (Gemini), places (weather, geocoding), google (token check)
-src/lib/trip.js     cleaning of itinerary, packing and ideas (users and AI are both untrusted)
+src/lib/trip.ts     cleaning of itinerary, packing and ideas (users and AI are both untrusted)
 models/             User, Chat, Trip, Usage
 ```
 

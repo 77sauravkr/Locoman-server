@@ -1,13 +1,16 @@
-const crypto = require("node:crypto");
-const express = require("express");
-const bcrypt = require("bcrypt");
-const jwt = require("jsonwebtoken");
-const User = require("../../models/User");
-const Chat = require("../../models/Chat");
-const Trip = require("../../models/Trip");
-const requireAuth = require("../middleware/auth");
-const { limiter } = require("../middleware/limits");
-const { HttpError, asyncHandler } = require("../middleware/errors");
+import type { CookieOptions, Request, Response } from "express";
+import type { UserDocument } from "../../models/User";
+import type { Config, VerifyGoogle } from "../types";
+import crypto from "node:crypto";
+import express from "express";
+import bcrypt from "bcrypt";
+import jwt from "jsonwebtoken";
+import User from "../../models/User";
+import Chat from "../../models/Chat";
+import Trip from "../../models/Trip";
+import requireAuth from "../middleware/auth";
+import { limiter } from "../middleware/limits";
+import { HttpError, asyncHandler } from "../middleware/errors";
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;
 const USERNAME = /^[A-Za-z0-9._+@-]{3,64}$/;
@@ -20,9 +23,9 @@ const newRecoveryCode = () =>
   Array.from({ length: 16 }, () => CODE_ALPHABET[crypto.randomInt(CODE_ALPHABET.length)])
     .join("")
     .replace(/(.{4})(?=.)/g, "$1-");
-const normalizeCode = (code) => String(code).toUpperCase().replace(/[^A-Z0-9]/g, "");
+const normalizeCode = (code: unknown) => String(code).toUpperCase().replace(/[^A-Z0-9]/g, "");
 
-function readCredentials(body) {
+function readCredentials(body: { username?: unknown; password?: unknown } | undefined) {
   const { username, password } = body || {};
   // Type checks also block MongoDB operator injection such as {"$ne": null}.
   if (typeof username !== "string" || typeof password !== "string" || !username.trim() || !password)
@@ -30,32 +33,38 @@ function readCredentials(body) {
   return { username: username.trim(), password };
 }
 
-function checkNewPassword(password) {
+function checkNewPassword(password: unknown): asserts password is string {
   // bcrypt only reads the first 72 bytes.
   if (typeof password !== "string" || password.length < 8 || Buffer.byteLength(password) > 72)
     throw new HttpError(400, "Password must be 8-72 characters");
 }
 
-const publicUser = (user) => ({
+const publicUser = (user: UserDocument) => ({
   _id: user._id,
   username: user.username,
   hasPassword: Boolean(user.password),
   hasRecovery: Boolean(user.recoveryHash),
 });
 
-async function issueRecoveryCode(user) {
+async function issueRecoveryCode(user: UserDocument) {
   const code = newRecoveryCode();
   user.recoveryHash = await bcrypt.hash(normalizeCode(code), 10);
   await user.save();
   return code;
 }
 
-module.exports = (config, { verifyGoogle }) => {
+export default (config: Config, { verifyGoogle }: { verifyGoogle: VerifyGoogle | null }) => {
   const router = express.Router();
-  const cookie = { httpOnly: true, sameSite: "lax", secure: config.isProduction, path: "/" };
+  // The account behind a session; requireAuth has just checked that it exists.
+  const current = async (req: Request) => {
+    const user = await User.findById(req.user.id);
+    if (!user) throw new HttpError(401, "Session expired, please log in again");
+    return user;
+  };
+  const cookie: CookieOptions = { httpOnly: true, sameSite: "lax", secure: config.isProduction, path: "/" };
   const auth = requireAuth(config);
 
-  const startSession = (res, user, extra = {}) => {
+  const startSession = (res: Response, user: UserDocument, extra: object = {}) => {
     const token = jwt.sign({ id: String(user._id), v: user.tokenVersion }, config.jwtSecret, { expiresIn: "7d" });
     res.cookie("token", token, { ...cookie, maxAge: WEEK });
     res.json({ user: publicUser(user), ...extra });
@@ -71,7 +80,7 @@ module.exports = (config, { verifyGoogle }) => {
   const accountLimit = limiter({ windowMs: 15 * 60 * 1000, limit: 20, keyGenerator: (req) => req.user.id });
 
   // Checks the password again before sensitive account changes.
-  const confirmPassword = async (user, password) => {
+  const confirmPassword = async (user: UserDocument, password: unknown) => {
     if (typeof password !== "string" || !(await bcrypt.compare(password, user.password || DUMMY_HASH)) || !user.password)
       throw new HttpError(403, "Current password is incorrect");
   };
@@ -89,7 +98,7 @@ module.exports = (config, { verifyGoogle }) => {
       try {
         user = await User.create({ username, password: await bcrypt.hash(password, 12) });
       } catch (err) {
-        if (err.code === 11000) throw new HttpError(409, "Username already taken");
+        if ((err as { code?: number }).code === 11000) throw new HttpError(409, "Username already taken");
         throw err;
       }
       // Shown once; only its hash is kept.
@@ -159,7 +168,7 @@ module.exports = (config, { verifyGoogle }) => {
     "/me",
     auth,
     asyncHandler(async (req, res) => {
-      res.json({ user: publicUser(await User.findById(req.user.id)) });
+      res.json({ user: publicUser(await current(req)) });
     }),
   );
 
@@ -168,10 +177,11 @@ module.exports = (config, { verifyGoogle }) => {
     auth,
     accountLimit,
     asyncHandler(async (req, res) => {
-      const user = await User.findById(req.user.id);
+      const user = await current(req);
       await confirmPassword(user, req.body?.currentPassword);
-      checkNewPassword(req.body?.newPassword);
-      user.password = await bcrypt.hash(req.body.newPassword, 12);
+      const next: unknown = req.body?.newPassword;
+      checkNewPassword(next);
+      user.password = await bcrypt.hash(next, 12);
       user.tokenVersion += 1;
       await user.save();
       startSession(res, user);
@@ -183,7 +193,7 @@ module.exports = (config, { verifyGoogle }) => {
     auth,
     accountLimit,
     asyncHandler(async (req, res) => {
-      const user = await User.findById(req.user.id);
+      const user = await current(req);
       await confirmPassword(user, req.body?.password);
       res.json({ recoveryCode: await issueRecoveryCode(user) });
     }),
@@ -194,7 +204,7 @@ module.exports = (config, { verifyGoogle }) => {
     auth,
     accountLimit,
     asyncHandler(async (req, res) => {
-      const user = await User.findById(req.user.id);
+      const user = await current(req);
       if (user.password) await confirmPassword(user, req.body?.password);
       else if (req.body?.confirm !== user.username) throw new HttpError(403, "Type your username to confirm");
       const id = String(user._id);

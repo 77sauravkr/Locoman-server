@@ -1,13 +1,15 @@
+import type { Places } from "../types";
 // Free public services. Both are replaced by fakes in tests.
 const TIMEOUT = 8000;
 
-async function getJson(url, headers) {
+// `any` because each service has its own shape and only a few fields are read.
+async function getJson(url: string, headers?: Record<string, string>): Promise<any> {
   const res = await fetch(url, { headers, signal: AbortSignal.timeout(TIMEOUT) });
   if (!res.ok) throw new Error(`${new URL(url).host} answered ${res.status}`);
   return res.json();
 }
 
-function createPlaces() {
+function createPlaces(): Places {
   return {
     // Open-Meteo: free for non-commercial use.
     async weather(query) {
@@ -23,7 +25,7 @@ function createPlaces() {
       const d = data.daily;
       return {
         place: [place.name, place.admin1, place.country].filter(Boolean).join(", "),
-        days: d.time.map((date, i) => ({
+        days: d.time.map((date: string, i: number) => ({
           date,
           code: d.weather_code[i],
           max: d.temperature_2m_max[i],
@@ -52,4 +54,4 @@ function createPlaces() {
   };
 }
 
-module.exports = { createPlaces };
+export { createPlaces };

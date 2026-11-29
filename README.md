@@ -3,13 +3,15 @@
 API for LocoMan, an AI travel guide with text and voice chat.
 Client: https://github.com/77sauravkr/locoMan-client
 
-Express, MongoDB (Mongoose), Google Gemini (chat, photos, speech-to-text).
+TypeScript, Express, MongoDB (Mongoose), Google Gemini (chat, photos, speech-to-text).
 
 ## Architecture
 
 Diagrams, data model, decisions, security notes and roadmap: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Run locally
+
+How it is tested and measured: [ENGINEERING.md](ENGINEERING.md).
 
 Needs Node 20+, MongoDB and a Gemini API key (https://aistudio.google.com/apikey).
 
@@ -18,9 +20,13 @@ npm install
 cp .env.example .env   # fill in JWT_SECRET and GEMINI_API_KEY
 npm run dev            # http://localhost:10000
 npm test               # needs MongoDB; the AI is faked, no key or cost
+npm run typecheck
+npm run build && npm start   # compiled server from dist/
 ```
 
 ## API
+
+Full list with inputs and errors: `/api/docs` (page) or `/api/openapi.json` on a running server.
 
 | Method | Path | Purpose |
 |---|---|---|
