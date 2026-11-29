@@ -1,8 +1,12 @@
-const express = require("express");
-const multer = require("multer");
-const Chat = require("../../models/Chat");
-const { limiter, dailyQuota } = require("../middleware/limits");
-const { HttpError, asyncHandler } = require("../middleware/errors");
+import type { Request } from "express";
+import type { Logger } from "pino";
+import type { Ai, Config, Image, Location, Turn, UpstreamError } from "../types";
+import express from "express";
+import multer from "multer";
+import Chat from "../../models/Chat";
+import { limiter, dailyQuota } from "../middleware/limits";
+import { HttpError, asyncHandler } from "../middleware/errors";
+import { logger } from "../lib/logger";
 
 const MAX_TEXT = 4000;
 const MAX_CHATS = 100;
@@ -10,7 +14,7 @@ const MAX_MESSAGES = 200;
 const HISTORY = 20;
 const CHAT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 // Upload type -> type name Gemini accepts.
-const AUDIO_TYPES = {
+const AUDIO_TYPES: Record<string, string> = {
   "audio/webm": "audio/webm",
   "video/webm": "audio/webm",
   "audio/mp4": "audio/m4a",
@@ -23,7 +27,7 @@ const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const MAX_IMAGE_CHARS = 2_800_000; // about 2 MB once decoded
 const PHOTO_QUESTION = "What is this place or thing, and what should a traveller know about it?";
 
-function readImage(image) {
+function readImage(image: any): Image | null {
   if (image === undefined || image === null) return null;
   const { mimeType, data } = image;
   if (!IMAGE_TYPES.has(mimeType) || typeof data !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/.test(data))
@@ -33,15 +37,16 @@ function readImage(image) {
 }
 
 // Rounded to about 1 km and used for this reply only; never stored.
-function readLocation(location) {
+function readLocation(location: any): Location | undefined {
   const { lat, lng } = location || {};
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return undefined;
   return { lat: Number(lat.toFixed(2)), lng: Number(lng.toFixed(2)) };
 }
 
-function aiError(err) {
-  if (err instanceof HttpError) return err;
-  console.error("AI request failed:", err.status || "", err.message);
+function aiError(caught: unknown, log: Logger = logger) {
+  if (caught instanceof HttpError) return caught;
+  const err = caught as UpstreamError;
+  log.error({ err, upstreamStatus: err.status }, "AI request failed");
   if (err.status === 429) return new HttpError(429, "The AI usage limit was reached. Please try again in a few minutes.");
   if (err.status === 503) return new HttpError(503, "The AI is very busy right now. Please try again in a minute.");
   return new HttpError(502, "Could not get a reply. Please try again.");
@@ -54,12 +59,20 @@ const upload = multer({
     AUDIO_TYPES[file.mimetype] ? done(null, true) : done(new HttpError(415, "Unsupported audio format")),
 });
 
-const titleFrom = (text) => {
+const titleFrom = (text: string) => {
   const line = text.replace(/\s+/g, " ").trim();
   return line.length > 60 ? `${line.slice(0, 57)}...` : line;
 };
 
-const publicMessage = (m) => ({
+interface StoredMessage {
+  _id?: unknown;
+  role: "user" | "bot";
+  text?: string | null;
+  image?: boolean | null;
+  createdAt?: Date | null;
+}
+
+const publicMessage = (m: StoredMessage) => ({
   id: String(m._id),
   role: m.role,
   text: m.text,
@@ -67,26 +80,26 @@ const publicMessage = (m) => ({
   ...(m.image && { hasImage: true }),
 });
 
-const toModel = (messages) => {
+const toModel = (messages: Pick<StoredMessage, "role" | "text">[]): Turn[] => {
   const history = messages
     .filter((m) => m.text)
     .slice(-HISTORY)
     .map((m) => ({
-      role: m.role === "user" ? "user" : "assistant",
-      content: m.text.slice(0, MAX_TEXT * 2),
+      role: m.role === "user" ? ("user" as const) : ("assistant" as const),
+      content: m.text!.slice(0, MAX_TEXT * 2),
     }));
   // The conversation sent to the model must start with the user.
   while (history[0]?.role === "assistant") history.shift();
   return history;
 };
 
-module.exports = ({ config, ai }) => {
+export default ({ config, ai }: { config: Config; ai: Ai }) => {
   const router = express.Router();
   const burst = limiter({ windowMs: 60 * 1000, limit: 12, keyGenerator: (req) => req.user.id });
   const quota = dailyQuota(config);
 
   // Every query is scoped to the logged-in user.
-  const mine = (req) => {
+  const mine = (req: Request) => {
     if (!CHAT_ID.test(req.params.chatId)) throw new HttpError(400, "Invalid chat id");
     return { user: req.user.id, chatId: req.params.chatId };
   };
@@ -101,7 +114,9 @@ module.exports = ({ config, ai }) => {
     next();
   });
 
-  const saveExchange = async (filter, question, answer, image = false) => {
+  type Filter = ReturnType<typeof mine>;
+
+  const saveExchange = async (filter: Filter, question: string, answer: string, image = false) => {
     const chat = (await Chat.findOne(filter)) || new Chat({ ...filter, messages: [] });
     if (!chat.title || chat.title === "New Chat") chat.title = titleFrom(question);
     // Photos are not stored, only the fact that one was sent.
@@ -110,7 +125,7 @@ module.exports = ({ config, ai }) => {
     return { title: chat.title, messages: chat.messages.slice(-2).map(publicMessage) };
   };
 
-  const historyFor = async (filter, question, image) => {
+  const historyFor = async (filter: Filter, question: string, image?: Image | null) => {
     const chat = await Chat.findOne(filter);
     const history = toModel([...(chat?.messages || []), { role: "user", text: question }]);
     if (image) history[history.length - 1].image = image;
@@ -171,7 +186,7 @@ module.exports = ({ config, ai }) => {
     quota,
     asyncHandler(async (req, res) => {
       const filter = mine(req);
-      const { text, image, location } = req.input;
+      const { text, image, location } = req.input!;
       const history = await historyFor(filter, text, image);
       const abort = new AbortController();
       res.on("close", () => abort.abort());
@@ -182,7 +197,7 @@ module.exports = ({ config, ai }) => {
         "X-Accel-Buffering": "no",
       });
       res.flushHeaders();
-      const send = (data) => res.writableEnded || res.destroyed || res.write(`data: ${JSON.stringify(data)}\n\n`);
+      const send = (data: object) => res.writableEnded || res.destroyed || res.write(`data: ${JSON.stringify(data)}\n\n`);
 
       let answer = "";
       try {
@@ -193,7 +208,7 @@ module.exports = ({ config, ai }) => {
         if (!answer) throw new Error("Empty reply from model");
       } catch (err) {
         if (!abort.signal.aborted) {
-          send({ error: aiError(err).message });
+          send({ error: aiError(err, req.log).message });
           return res.end();
         }
       }
@@ -202,7 +217,7 @@ module.exports = ({ config, ai }) => {
         try {
           send({ done: true, ...(await saveExchange(filter, text, answer, Boolean(image))) });
         } catch (err) {
-          console.error("Saving chat failed:", err.message);
+          req.log.error({ err }, "Saving chat failed");
           send({ error: "Reply could not be saved." });
         }
       }
@@ -222,8 +237,8 @@ module.exports = ({ config, ai }) => {
     quota,
     asyncHandler(async (req, res) => {
       const filter = mine(req);
-      const { buffer, mimetype } = req.file;
-      let question;
+      const { buffer, mimetype } = req.file!;
+      let question: string;
       let answer = "";
       try {
         question = (await ai.transcribe(buffer, AUDIO_TYPES[mimetype])).slice(0, MAX_TEXT);
@@ -232,7 +247,7 @@ module.exports = ({ config, ai }) => {
         if (!answer) throw new Error("Empty reply from model");
       } catch (err) {
         // 4xx messages are safe to show; anything from the AI service is reworded.
-        throw aiError(err);
+        throw aiError(err, req.log);
       }
       // The browser reads the reply aloud.
       res.json(await saveExchange(filter, question, answer));

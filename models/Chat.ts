@@ -1,4 +1,4 @@
-const mongoose = require("mongoose");
+import mongoose from "mongoose";
 
 const chatSchema = new mongoose.Schema(
   {
@@ -20,4 +20,4 @@ const chatSchema = new mongoose.Schema(
 
 chatSchema.index({ user: 1, chatId: 1 });
 
-module.exports = mongoose.model("Chat", chatSchema);
+export default mongoose.model("Chat", chatSchema);

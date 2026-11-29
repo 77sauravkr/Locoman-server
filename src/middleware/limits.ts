@@ -1,8 +1,10 @@
-const rateLimit = require("express-rate-limit");
-const Usage = require("../../models/Usage");
-const { HttpError, asyncHandler } = require("./errors");
+import type { Options } from "express-rate-limit";
+import type { Config } from "../config";
+import rateLimit from "express-rate-limit";
+import Usage from "../../models/Usage";
+import { HttpError, asyncHandler } from "./errors";
 
-const limiter = (options) =>
+const limiter = (options: Partial<Options>) =>
   rateLimit({
     standardHeaders: "draft-7",
     legacyHeaders: false,
@@ -11,16 +13,16 @@ const limiter = (options) =>
   });
 
 // Counts are stored in MongoDB so a restart does not reset the spending cap.
-async function consume(key, limit) {
+async function consume(key: string, limit: number) {
   const usage = await Usage.findOneAndUpdate(
     { key },
     { $inc: { count: 1 }, $setOnInsert: { createdAt: new Date() } },
     { upsert: true, new: true },
   );
-  return usage.count <= limit;
+  return (usage?.count ?? 0) <= limit;
 }
 
-const dailyQuota = (config) =>
+const dailyQuota = (config: Config) =>
   asyncHandler(async (req, res, next) => {
     const day = new Date().toISOString().slice(0, 10);
     if (!(await consume(`user:${req.user.id}:${day}`, config.userDailyLimit)))
@@ -30,4 +32,4 @@ const dailyQuota = (config) =>
     next();
   });
 
-module.exports = { limiter, dailyQuota };
+export { limiter, dailyQuota };

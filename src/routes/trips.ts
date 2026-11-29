@@ -1,9 +1,14 @@
-const crypto = require("node:crypto");
-const express = require("express");
-const Trip = require("../../models/Trip");
-const { limiter, dailyQuota } = require("../middleware/limits");
-const { HttpError, asyncHandler } = require("../middleware/errors");
-const { newId, text, cleanDays, cleanPeople, cleanPacking, cleanIdeas, isDate } = require("../lib/trip");
+import type { Request, Response } from "express";
+import type { UpdateQuery } from "mongoose";
+import type { TripDocument } from "../../models/Trip";
+import type { Ai, Config, UpstreamError } from "../types";
+import crypto from "node:crypto";
+import express from "express";
+import Trip from "../../models/Trip";
+import { limiter, dailyQuota } from "../middleware/limits";
+import { HttpError, asyncHandler } from "../middleware/errors";
+import { logger } from "../lib/logger";
+import { newId, text, cleanDays, cleanPeople, cleanPacking, cleanIdeas, isDate } from "../lib/trip";
 
 const MAX_TRIPS = 50;
 const MAX_MEMBERS = 20;
@@ -11,28 +16,28 @@ const MAX_EXPENSES = 300;
 const MAX_COMMENTS = 500;
 const ID = /^[a-f0-9]{24}$/;
 
-module.exports = ({ config, ai }) => {
+export default ({ config, ai }: { config: Config; ai: Ai }) => {
   const router = express.Router();
   const joinLimit = limiter({ windowMs: 15 * 60 * 1000, limit: 20, keyGenerator: (req) => req.user.id });
   const generateLimit = limiter({ windowMs: 60 * 1000, limit: 8, keyGenerator: (req) => req.user.id });
 
   // A trip is visible to its owner and members only.
-  const access = (req) => {
+  const access = (req: Request) => {
     if (!ID.test(req.params.id)) throw new HttpError(404, "Trip not found");
     return { _id: req.params.id, $or: [{ owner: req.user.id }, { "members.user": req.user.id }] };
   };
-  const find = async (req) => {
+  const find = async (req: Request) => {
     const trip = await Trip.findOne(access(req));
     if (!trip) throw new HttpError(404, "Trip not found");
     return trip;
   };
-  const findOwned = async (req) => {
+  const findOwned = async (req: Request) => {
     const trip = await find(req);
     if (trip.owner !== req.user.id) throw new HttpError(403, "Only the person who created this trip can do that");
     return trip;
   };
 
-  const view = (trip, req) => {
+  const view = (trip: TripDocument, req: Request) => {
     const isOwner = trip.owner === req.user.id;
     return {
       id: String(trip._id),
@@ -59,7 +64,7 @@ module.exports = ({ config, ai }) => {
     next();
   });
 
-  const create = (req, { title, destination, startDate, days }) =>
+  const create = (req: Request, { title, destination, startDate, days }: { title?: unknown; destination: string; startDate?: unknown; days: unknown }) =>
     Trip.create({
       owner: req.user.id,
       title: text(title, 100) || `Trip to ${destination}`,
@@ -71,11 +76,12 @@ module.exports = ({ config, ai }) => {
 
   // Every AI call is rate limited, counted against the daily quota and has its errors reworded.
   const quota = dailyQuota(config);
-  const askAi = async (run) => {
+  const askAi = async (run: () => Promise<unknown>): Promise<any> => {
     try {
       return await run();
-    } catch (err) {
-      console.error("Trip AI request failed:", err.status || "", err.message);
+    } catch (caught) {
+      const err = caught as UpstreamError;
+      logger.error({ err, upstreamStatus: err.status }, "Trip AI request failed");
       throw new HttpError(err.status === 429 ? 429 : 502, "The AI could not do that right now. Please try again.");
     }
   };
@@ -111,10 +117,11 @@ module.exports = ({ config, ai }) => {
     }),
     quota,
     asyncHandler(async (req, res) => {
+      const trip = req.trip!;
       const plan = await askAi(() =>
-        ai.reviseTrip({ destination: req.trip.destination, days: cleanDays(req.trip.toObject().days), instruction: req.instruction }),
+        ai.reviseTrip({ destination: trip.destination, days: cleanDays(trip.toObject().days), instruction: req.instruction! }),
       );
-      const ids = new Map(req.trip.days.flatMap((d) => d.items.map((i) => [i.name.toLowerCase(), i.id])));
+      const ids = new Map(trip.days.flatMap((d) => d.items.map((i) => [String(i.name).toLowerCase(), i.id])));
       const days = cleanDays(plan?.days).map((day) => ({
         ...day,
         items: day.items.map((item) => ({ ...item, id: ids.get(item.name.toLowerCase()) || item.id })),
@@ -133,7 +140,7 @@ module.exports = ({ config, ai }) => {
     }),
     quota,
     asyncHandler(async (req, res) => {
-      const { destination, startDate, days, title } = req.trip;
+      const { destination, startDate, days, title } = req.trip!;
       const activities = days.flatMap((d) => d.items.map((i) => i.name)).slice(0, 30).join(", ");
       const result = await askAi(() => ai.packingList({ destination: destination || title, startDate, days: days.length || 1, activities }));
       const items = cleanPacking(result?.items);
@@ -191,20 +198,22 @@ module.exports = ({ config, ai }) => {
     }),
     quota,
     asyncHandler(async (req, res) => {
-      let plan;
+      const request = req.plan!;
+      let plan: any;
       try {
-        plan = await ai.planTrip(req.plan);
-      } catch (err) {
-        console.error("Trip planning failed:", err.status || "", err.message);
+        plan = await ai.planTrip(request);
+      } catch (caught) {
+        const err = caught as UpstreamError;
+        req.log.error({ err, upstreamStatus: err.status }, "Trip planning failed");
         throw new HttpError(err.status === 429 ? 429 : 502, "Could not plan the trip right now. Please try again.");
       }
       if (!cleanDays(plan?.days).some((d) => d.items.length))
         throw new HttpError(502, "Could not plan the trip right now. Please try again.");
       const trip = await create(req, {
         title: plan.title,
-        destination: req.plan.destination,
+        destination: request.destination,
         startDate: req.body.startDate,
-        days: plan.days.slice(0, req.plan.days),
+        days: plan.days.slice(0, request.days),
       });
       res.json({ trip: view(trip, req) });
     }),
@@ -242,7 +251,7 @@ module.exports = ({ config, ai }) => {
     "/:id",
     asyncHandler(async (req, res) => {
       const body = req.body || {};
-      const set = {};
+      const set: Record<string, unknown> = {};
       if (body.title !== undefined) {
         set.title = text(body.title, 100);
         if (!set.title) throw new HttpError(400, "Title is required");
@@ -299,7 +308,7 @@ module.exports = ({ config, ai }) => {
     asyncHandler(async (req, res) => {
       const self = req.params.userId === req.user.id;
       const trip = self ? await find(req) : await findOwned(req);
-      trip.members = trip.members.filter((m) => m.user !== req.params.userId);
+      trip.set("members", trip.members.filter((m) => m.user !== req.params.userId));
       // Turn the old link off, so a removed person cannot walk back in.
       if (!self) trip.inviteToken = undefined;
       await trip.save();
@@ -317,13 +326,13 @@ module.exports = ({ config, ai }) => {
     }),
   );
 
-  const itemOf = async (req) => {
+  const itemOf = async (req: Request) => {
     const trip = await find(req);
     if (!trip.days.some((d) => d.items.some((i) => i.id === req.params.itemId)))
       throw new HttpError(404, "That place is no longer in the plan");
     return trip;
   };
-  const respond = async (req, res, update, filter = {}) => {
+  const respond = async (req: Request, res: Response, update: UpdateQuery<unknown>, filter: object = {}) => {
     const trip = await Trip.findOneAndUpdate({ ...access(req), ...filter }, update, { new: true });
     res.json({ trip: view(trip || (await find(req)), req) });
   };

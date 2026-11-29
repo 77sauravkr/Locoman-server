@@ -1,19 +1,33 @@
-const express = require("express");
-const helmet = require("helmet");
-const cors = require("cors");
-const cookieParser = require("cookie-parser");
-const mongoose = require("mongoose");
-const authRoutes = require("./routes/auth");
-const chatRoutes = require("./routes/chats");
-const tripRoutes = require("./routes/trips");
-const placeRoutes = require("./routes/places");
-const publicRoutes = require("./routes/public");
-const requireAuth = require("./middleware/auth");
-const { errorHandler, asyncHandler } = require("./middleware/errors");
+import type { Logger } from "pino";
+import type { Ai, Config, Places, VerifyGoogle } from "./types";
+import express from "express";
+import helmet from "helmet";
+import cors from "cors";
+import cookieParser from "cookie-parser";
+import mongoose from "mongoose";
+import authRoutes from "./routes/auth";
+import chatRoutes from "./routes/chats";
+import tripRoutes from "./routes/trips";
+import placeRoutes from "./routes/places";
+import publicRoutes from "./routes/public";
+import docsRoutes from "./routes/docs";
+import requireAuth from "./middleware/auth";
+import { errorHandler, asyncHandler } from "./middleware/errors";
+import { logger, requestLogger } from "./lib/logger";
 
-function createApp({ config, ai, places, verifyGoogle = null, ready = async () => {} }) {
+interface Services {
+  config: Config;
+  ai: Ai;
+  places: Places;
+  verifyGoogle?: VerifyGoogle | null;
+  ready?: () => Promise<unknown>;
+  log?: Logger;
+}
+
+function createApp({ config, ai, places, verifyGoogle = null, ready = async () => {}, log = logger }: Services) {
   const app = express();
   app.set("trust proxy", config.trustProxy);
+  app.use(requestLogger(log));
   app.use(helmet());
   // The web client calls the API same-origin through a proxy; CORS is only for other listed origins.
   if (config.corsOrigins.length) app.use(cors({ origin: config.corsOrigins, credentials: true }));
@@ -24,11 +38,13 @@ function createApp({ config, ai, places, verifyGoogle = null, ready = async () =
   app.use(cookieParser());
 
   app.get("/", (req, res) => res.send("Server is live!"));
+  // Liveness: the process answers. Readiness (below) also needs the database.
+  app.get("/api/health/live", (req, res) => res.json({ ok: true, uptime: Math.round(process.uptime()) }));
   app.get("/api/health", async (req, res) => {
     const db = await ready().then(
       () => mongoose.connection.readyState === 1,
       (err) => {
-        console.error("MongoDB connection failed:", err.message);
+        req.log.error({ err }, "MongoDB connection failed");
         return false;
       },
     );
@@ -39,6 +55,8 @@ function createApp({ config, ai, places, verifyGoogle = null, ready = async () =
     res.set("Cache-Control", "no-store");
     next();
   });
+  // Before the database wait, so the docs stay readable when it is down.
+  app.use("/api", docsRoutes);
   app.use(
     "/api",
     asyncHandler(async (req, res, next) => {
@@ -58,4 +76,4 @@ function createApp({ config, ai, places, verifyGoogle = null, ready = async () =
   return app;
 }
 
-module.exports = { createApp };
+export { createApp };

@@ -1,4 +1,7 @@
-const { GoogleGenAI } = require("@google/genai");
+import type { Config } from "../config";
+import type { Ai, IdeasRequest, Location, PackingRequest, PlanRequest, ReviseRequest, Turn, UpstreamError } from "../types";
+import { GoogleGenAI, Type, type Schema } from "@google/genai";
+import { logger } from "../lib/logger";
 
 const SYSTEM_PROMPT = `You are LocoMan, a friendly and practical travel guide.
 Help with destinations, itineraries, food, transport, budgets, safety, culture and packing.
@@ -11,7 +14,7 @@ If the user shares a photo, say what you can see. If you are not sure of a place
 You cannot browse the web. Say clearly when prices, visa rules or opening hours should be checked.
 If a question is not about travel, answer briefly and steer back to travel.`;
 
-function systemInstruction({ location } = {}) {
+function systemInstruction({ location }: { location?: Location } = {}) {
   const lines = [SYSTEM_PROMPT, `Today's date is ${new Date().toISOString().slice(0, 10)}.`];
   if (location) {
     lines.push(
@@ -22,29 +25,29 @@ function systemInstruction({ location } = {}) {
   return lines.join("\n");
 }
 
-const PLAN_SCHEMA = {
-  type: "OBJECT",
+const PLAN_SCHEMA: Schema = {
+  type: Type.OBJECT,
   required: ["title", "days"],
   properties: {
-    title: { type: "STRING" },
+    title: { type: Type.STRING },
     days: {
-      type: "ARRAY",
+      type: Type.ARRAY,
       items: {
-        type: "OBJECT",
+        type: Type.OBJECT,
         required: ["title", "items"],
         properties: {
-          title: { type: "STRING" },
+          title: { type: Type.STRING },
           items: {
-            type: "ARRAY",
+            type: Type.ARRAY,
             items: {
-              type: "OBJECT",
+              type: Type.OBJECT,
               required: ["name"],
               properties: {
-                time: { type: "STRING" },
-                name: { type: "STRING" },
-                notes: { type: "STRING" },
-                lat: { type: "NUMBER" },
-                lng: { type: "NUMBER" },
+                time: { type: Type.STRING },
+                name: { type: Type.STRING },
+                notes: { type: Type.STRING },
+                lat: { type: Type.NUMBER },
+                lng: { type: Type.NUMBER },
               },
             },
           },
@@ -54,9 +57,9 @@ const PLAN_SCHEMA = {
   },
 };
 
-const object = (properties, required) => ({ type: "OBJECT", properties, required });
-const arrayOf = (items) => ({ type: "ARRAY", items });
-const STRING = { type: "STRING" };
+const object = (properties: Record<string, Schema>, required: string[]): Schema => ({ type: Type.OBJECT, properties, required });
+const arrayOf = (items: Schema): Schema => ({ type: Type.ARRAY, items });
+const STRING: Schema = { type: Type.STRING };
 
 const IDEAS_SCHEMA = object(
   { suggestions: arrayOf(object({ place: STRING, why: STRING, cost: STRING, bestTime: STRING, highlights: arrayOf(STRING) }, ["place", "why"])) },
@@ -64,7 +67,7 @@ const IDEAS_SCHEMA = object(
 );
 const PACKING_SCHEMA = object({ items: arrayOf(STRING) }, ["items"]);
 
-const ideasPrompt = ({ from, days, budget, month, interests }) =>
+const ideasPrompt = ({ from, days, budget, month, interests }: IdeasRequest) =>
   [
     "Suggest 5 different travel destinations.",
     from && `Starting from: ${from}.`,
@@ -78,7 +81,7 @@ const ideasPrompt = ({ from, days, budget, month, interests }) =>
     .filter(Boolean)
     .join("\n");
 
-const revisePrompt = ({ destination, days, instruction }) =>
+const revisePrompt = ({ destination, days, instruction }: ReviseRequest) =>
   [
     `This is a trip itinerary for ${destination} as JSON:`,
     JSON.stringify(days),
@@ -86,7 +89,7 @@ const revisePrompt = ({ destination, days, instruction }) =>
     "Return the whole itinerary. Keep everything the request does not affect exactly as it is.",
   ].join("\n");
 
-const packingPrompt = ({ destination, startDate, days, activities }) =>
+const packingPrompt = ({ destination, startDate, days, activities }: PackingRequest) =>
   [
     `Make a packing list for a ${days}-day trip to ${destination}${startDate ? ` starting ${startDate}` : ""}.`,
     activities && `Planned places: ${activities}.`,
@@ -95,7 +98,7 @@ const packingPrompt = ({ destination, startDate, days, activities }) =>
     .filter(Boolean)
     .join("\n");
 
-function planPrompt({ destination, days, budget, interests, notes }) {
+function planPrompt({ destination, days, budget, interests, notes }: PlanRequest) {
   return [
     `Plan a ${days}-day trip to ${destination}.`,
     budget && `Budget: ${budget}.`,
@@ -108,9 +111,9 @@ function planPrompt({ destination, days, budget, interests, notes }) {
     .join("\n");
 }
 
-const inline = (mimeType, data) => ({ inlineData: { mimeType, data } });
+const inline = (mimeType: string, data: string) => ({ inlineData: { mimeType, data } });
 
-const toContents = (history) =>
+const toContents = (history: Turn[]) =>
   history.map(({ role, content, image }) => ({
     role: role === "assistant" ? "model" : "user",
     parts: [...(image ? [inline(image.mimeType, image.data)] : []), { text: content }],
@@ -120,7 +123,11 @@ const toContents = (history) =>
 const BUSY = new Set([429, 500, 503, 504]);
 const LAST_TRY_MS = 45_000;
 
-function createAi(config) {
+// Calls one model; `answered` is called when its first output arrives.
+type Attempt = (model: string, signal: AbortSignal, answered: () => void) => AsyncIterable<string>;
+type AiConfig = Pick<Config, "geminiApiKey" | "geminiBaseUrl" | "model" | "fallbackModel" | "modelTimeoutMs">;
+
+function createAi(config: Omit<AiConfig, "geminiBaseUrl"> & { geminiBaseUrl?: string }): Ai {
   const client = new GoogleGenAI({
     apiKey: config.geminiApiKey,
     apiVersion: "v1beta",
@@ -130,7 +137,11 @@ function createAi(config) {
 
   // Calls run(model, signal, answered) until one model works. An overloaded model can also
   // just hang, so each has a time limit that stops once it starts to answer.
-  async function* tryModels(run, userSignal, { order = models, firstLimitMs = config.modelTimeoutMs } = {}) {
+  async function* tryModels(
+    run: Attempt,
+    userSignal?: AbortSignal,
+    { order = models, firstLimitMs = config.modelTimeoutMs } = {},
+  ): AsyncGenerator<string> {
     for (let i = 0; ; i++) {
       const last = i === order.length - 1;
       const limit = new AbortController();
@@ -146,12 +157,13 @@ function createAi(config) {
         // Some versions end the stream quietly when aborted.
         if (!started && limit.signal.aborted) throw new Error("Model timed out");
         return;
-      } catch (err) {
+      } catch (caught) {
+        let err = caught as UpstreamError;
         const timedOut = limit.signal.aborted && !userSignal?.aborted;
         if (timedOut) err = Object.assign(new Error(`${order[i]} timed out`), { status: 503 });
         // Part of an answer is already on screen, so do not start a second one.
-        if (started || last || userSignal?.aborted || !BUSY.has(err.status)) throw err;
-        console.warn(`${order[i]} unavailable (${err.status}), trying ${order[i + 1]}`);
+        if (started || last || userSignal?.aborted || !BUSY.has(err.status ?? 0)) throw err;
+        logger.warn({ model: order[i], upstreamStatus: err.status, next: order[i + 1] }, "AI model unavailable, trying the next");
       } finally {
         clearTimeout(timer);
       }
@@ -162,7 +174,7 @@ function createAi(config) {
   // that, so the lighter model goes first and the main one is the backup.
   const jsonOrder = [...models].reverse();
 
-  async function generateJson(prompt, schema) {
+  async function generateJson(prompt: string, schema: Schema): Promise<unknown> {
     let json = "";
     for await (const part of tryModels(async function* (model, abortSignal, answered) {
       const result = await client.models.generateContent({
@@ -226,4 +238,4 @@ function createAi(config) {
   };
 }
 
-module.exports = { createAi };
+export { createAi };

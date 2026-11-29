@@ -1,17 +1,21 @@
-const crypto = require("node:crypto");
+import type { TripDay } from "../types";
+import crypto from "node:crypto";
 
 const MAX_DAYS = 30;
 const MAX_ITEMS = 20;
 const MAX_PEOPLE = 30;
 
 const newId = () => crypto.randomBytes(8).toString("hex");
-const text = (value, max) => (typeof value === "string" ? value.trim().slice(0, max) : "");
-const list = (value, max) => (Array.isArray(value) ? value.slice(0, max) : []);
-const coordinate = (value, limit) => (Number.isFinite(value) && Math.abs(value) <= limit ? value : undefined);
-const isDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value));
+const text = (value: unknown, max: number): string => (typeof value === "string" ? value.trim().slice(0, max) : "");
+// `any[]` because items come from a request or a model: each field is checked before use.
+const list = (value: unknown, max: number): any[] => (Array.isArray(value) ? value.slice(0, max) : []);
+const coordinate = (value: unknown, limit: number) =>
+  typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= limit ? value : undefined;
+const isDate = (value: unknown): value is string =>
+  typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value));
 
 // Used for both user edits and AI output: neither is trusted to have the right shape.
-function cleanDays(days) {
+function cleanDays(days: unknown): TripDay[] {
   return list(days, MAX_DAYS).map((d, i) => ({
     title: text(d?.title, 100) || `Day ${i + 1}`,
     items: list(d?.items, MAX_ITEMS)
@@ -30,9 +34,9 @@ function cleanDays(days) {
   }));
 }
 
-const cleanPeople = (people) => [...new Set(list(people, MAX_PEOPLE).map((p) => text(p, 64)).filter(Boolean))];
+const cleanPeople = (people: unknown): string[] => [...new Set(list(people, MAX_PEOPLE).map((p) => text(p, 64)).filter(Boolean))];
 
-const cleanPacking = (packing) =>
+const cleanPacking = (packing: unknown) =>
   list(packing, 100)
     .map((p) => ({
       id: /^[a-f0-9]{1,32}$/.test(p?.id) ? p.id : newId(),
@@ -41,15 +45,15 @@ const cleanPacking = (packing) =>
     }))
     .filter((p) => p.text);
 
-const cleanIdeas = (ideas) =>
+const cleanIdeas = (ideas: unknown) =>
   list(ideas, 8)
     .map((i) => ({
       place: text(i?.place, 100),
       why: text(i?.why, 400),
       cost: text(i?.cost, 80),
       bestTime: text(i?.bestTime, 80),
-      highlights: list(i?.highlights, 5).map((h) => text(h, 120)).filter(Boolean),
+      highlights: list(i?.highlights, 5).map((h: unknown) => text(h, 120)).filter(Boolean),
     }))
     .filter((i) => i.place);
 
-module.exports = { newId, text, cleanDays, cleanPeople, cleanPacking, cleanIdeas, isDate };
+export { newId, text, cleanDays, cleanPeople, cleanPacking, cleanIdeas, isDate };

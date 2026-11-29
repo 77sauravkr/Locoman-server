@@ -3,7 +3,7 @@ services:
   - type: web
     name: locoman-server
     runtime: node
-    buildCommand: npm ci --omit=dev
+    buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:
