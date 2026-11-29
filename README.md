@@ -5,6 +5,8 @@ Client: https://github.com/77sauravkr/locoMan-client
 
 TypeScript, Express, MongoDB (Mongoose), Google Gemini (chat, photos, speech-to-text).
 
+**Demo:** [video and every feature](https://locoman-client.vercel.app/demo) · [screenshots on GitHub](https://github.com/77sauravkr/locoMan-client/blob/main/DEMO.md) · [live app](https://locoman-client.vercel.app)
+
 ## Architecture
 
 Diagrams, data model, decisions, security notes and roadmap: [ARCHITECTURE.md](ARCHITECTURE.md).
