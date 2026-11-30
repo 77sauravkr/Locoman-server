@@ -137,5 +137,5 @@ A public page uses its own token and returns only the plan.
 | Premium plan and payments | A payment provider (for example Razorpay) with KYC |
 | Two-way live voice (Gemini Live) | Work only: short-lived tokens from the server, WebSocket from the browser |
 | Full Hindi interface | Work only |
-| Android and iOS apps (Capacitor) | Android Studio, Xcode, store accounts |
+| Play Store release and an iOS app | Own signing key, store accounts (Android today: Trusted Web Activity APK) |
 | Push notifications for weather | Work, plus a scheduled job |
