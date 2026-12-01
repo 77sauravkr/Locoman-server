@@ -4,13 +4,13 @@
 
 ```mermaid
 flowchart LR
-  U[Browser / installed app] -->|HTTPS| V[Vercel: React client]
-  V -->|/api rewrite, same origin| S[Express API on Vercel]
+  U["Browser /<br/>installed app"] -->|HTTPS| V["Vercel: React<br/>client"]
+  V -->|/api rewrite, same origin| S["Express API on<br/>Vercel"]
   S --> M[(MongoDB Atlas)]
   S -->|chat, photo, voice, plans| G[Google Gemini]
-  S --> W[Open-Meteo weather]
-  S --> O[OpenStreetMap Nominatim]
-  U --> T[OpenStreetMap map tiles]
+  S --> W["Open-Meteo<br/>weather"]
+  S --> O["OpenStreetMap<br/>Nominatim"]
+  U --> T["OpenStreetMap<br/>map tiles"]
   U -.optional.-> A[Google sign-in]
 ```
 

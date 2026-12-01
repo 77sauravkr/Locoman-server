@@ -39,18 +39,18 @@ TypeScript (strict), Node, Express, MongoDB (Mongoose), Google Gemini.
 
 ```mermaid
 flowchart TB
-    C["React client / Android app"] -->|"HTTPS, /api rewrite"| APP
+    C["React client /<br/>Android app"] -->|"HTTPS, /api rewrite"| APP
     subgraph APP["Express app"]
         direction TB
-        MW["Request id and logs, security headers, body limits"]
-        AUTH["Session check, rate limits, daily AI quota"]
-        R["Routes: auth, chats, trips, places, public, docs"]
-        S["Services: ai, places, google"]
+        MW["Request id and<br/>logs, security<br/>headers, body<br/>limits"]
+        AUTH["Session check,<br/>rate limits,<br/>daily AI quota"]
+        R["Routes: auth,<br/>chats, trips,<br/>places,<br/>public, docs"]
+        S["Services: ai,<br/>places, google"]
         MW --> AUTH --> R --> S
     end
     R --> DB[(MongoDB Atlas)]
     S --> G[Google Gemini]
-    S --> W["Open-Meteo, Nominatim, ExchangeRate-API"]
+    S --> W["Open-Meteo,<br/>Nominatim,<br/>ExchangeRate-API"]
 ```
 
 The AI, places and Google services are passed into the app when it is created, so tests run the real routes with fakes.
@@ -100,21 +100,21 @@ sequenceDiagram
 
 ```mermaid
 flowchart LR
-    A[Edit with the version it started from] --> B{Version still current?}
-    B -->|Yes| C[Save and raise the version]
-    B -->|No| D["409: reload, then edit again"]
-    E["Expense, vote, comment"] --> F[Atomic update, no version needed]
+    A["Edit with the<br/>version it<br/>started from"] --> B{"Version still<br/>current?"}
+    B -->|Yes| C["Save and raise<br/>the version"]
+    B -->|No| D["409: reload,<br/>then edit<br/>again"]
+    E["Expense, vote,<br/>comment"] --> F["Atomic update,<br/>no version<br/>needed"]
 ```
 
 ### Sessions
 
 ```mermaid
 flowchart LR
-    L[Log in] --> T["Signed token with tokenVersion, HTTP-only cookie, 7 days"]
-    T --> Q[Each request loads the user]
-    Q --> V{tokenVersion matches?}
+    L[Log in] --> T["Signed token<br/>with<br/>tokenVersion,<br/>HTTP-only<br/>cookie, 7 days"]
+    T --> Q["Each request<br/>loads the user"]
+    Q --> V{"tokenVersion<br/>matches?"}
     V -->|Yes| OK[Allowed]
-    V -->|No| NO["401: signed out everywhere"]
+    V -->|No| NO["401: signed<br/>out everywhere"]
 ```
 
 ## Data model
