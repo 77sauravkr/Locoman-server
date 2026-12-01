@@ -50,7 +50,7 @@ flowchart TB
     end
     R --> DB[(MongoDB Atlas)]
     S --> G[Google Gemini]
-    S --> W["Open-Meteo,<br/>Nominatim,<br/>ExchangeRate-API"]
+    S --> W["Open-Meteo,<br/>Nominatim,<br/>ExchangeRate<br/>API"]
 ```
 
 The AI, places and Google services are passed into the app when it is created, so tests run the real routes with fakes.
