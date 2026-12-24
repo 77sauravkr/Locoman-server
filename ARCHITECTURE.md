@@ -57,10 +57,10 @@ erDiagram
   DAY ||--o{ ITEM : contains
   TRIP ||--o{ EXPENSE : records
   TRIP ||--o{ PACKING_ITEM : lists
-  USER { string username string password string recoveryHash string googleId int tokenVersion }
+  USER { string username string displayName string password string recoveryHash string googleId int tokenVersion }
   CHAT { string user string chatId string title }
-  TRIP { string owner string title string destination string startDate string inviteToken int version }
-  EXPENSE { int amountInPaise string paidBy array splitAmong }
+  TRIP { string owner string title string destination string startDate string inviteToken int budget int version int packingVersion }
+  EXPENSE { int amountInPaise string original string paidBy array splitAmong }
   USAGE { string key int count date createdAt }
 ```
 
@@ -96,7 +96,9 @@ they arrive in one piece and the main model was often too slow.
 |---|---|---|
 | Same-origin `/api` rewrite | Cookies work in every browser | Server URL is written in the client's `vercel.json` |
 | Server saves chats | Client cannot overwrite history | |
-| Version number on trip edits | Group members cannot silently overwrite each other | The second editor must reload |
+| Version number on trip edits | Group members cannot silently overwrite each other | The second editor sees both versions and chooses |
+| Packing list has its own version | Ticking an item does not block plan edits | |
+| Email usernames get a separate display name | Trip members never see an email address | |
 | Expenses added atomically | Two people can add at once | |
 | Recovery code, no email | No mail provider needed | A lost code and password cannot be recovered |
 | Google accounts matched by Google id only | Prevents account takeover by name | Same person can have two accounts |
@@ -109,8 +111,11 @@ HTTP-only SameSite cookie, bcrypt, `tokenVersion` to end sessions, ownership che
 query, input limits, per-minute limits and daily AI quota, strict Content-Security-Policy,
 no HTML from the model or users is rendered, photos and audio are never stored.
 
-Known limits: per-minute limits are kept in memory, so on serverless each instance counts
-separately (the daily quota does not have this problem). There is no admin panel or audit log.
+Login, recovery and account attempts are counted in MongoDB, so all serverless instances share
+one count. Known limits: the per-minute limits, sign-up and Google sign-in are counted in memory,
+so each instance counts separately. Sign-up is counted by address, and behind the client's rewrite
+many people can share one, so a shared count could lock everyone out. There is no admin panel or
+audit log.
 
 ## Deploy
 

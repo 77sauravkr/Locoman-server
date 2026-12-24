@@ -9,13 +9,18 @@ import User from "../../models/User";
 import Chat from "../../models/Chat";
 import Trip from "../../models/Trip";
 import requireAuth from "../middleware/auth";
-import { limiter } from "../middleware/limits";
+import { limiter, sharedStore } from "../middleware/limits";
+import { ensureDisplayName, nameTaken, shownName } from "../lib/names";
 import { HttpError, asyncHandler } from "../middleware/errors";
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;
 const USERNAME = /^[A-Za-z0-9._+@-]{3,64}$/;
-// Compared against when there is nothing to compare, so timing does not reveal usernames.
-const DUMMY_HASH = bcrypt.hashSync("not-a-real-password", 10);
+const PASSWORD_COST = 12;
+const CODE_COST = 10;
+// Hashes of thrown-away random text, compared against when there is nothing to compare, so
+// timing does not reveal usernames. Each has the same cost as the real one it stands in for.
+const DUMMY_PASSWORD = "$2b$12$YwsI.0WFkOGpIZIqKsnEjup2sAwNXRF0HFwe1aMW4m9OEgL4MyA7u";
+const DUMMY_CODE = "$2b$10$tQkWhArSNWDuCCBGKN5QReWpcd5T4YJAhJR.mXiKuVSPFofRzCr.q";
 // No 0/O or 1/I, so the code is easy to copy by hand.
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -42,13 +47,14 @@ function checkNewPassword(password: unknown): asserts password is string {
 const publicUser = (user: UserDocument) => ({
   _id: user._id,
   username: user.username,
+  displayName: shownName(user),
   hasPassword: Boolean(user.password),
   hasRecovery: Boolean(user.recoveryHash),
 });
 
 async function issueRecoveryCode(user: UserDocument) {
   const code = newRecoveryCode();
-  user.recoveryHash = await bcrypt.hash(normalizeCode(code), 10);
+  user.recoveryHash = await bcrypt.hash(normalizeCode(code), CODE_COST);
   await user.save();
   return code;
 }
@@ -75,13 +81,17 @@ export default (config: Config, { verifyGoogle }: { verifyGoogle: VerifyGoogle |
     limit: 10,
     skipSuccessfulRequests: true,
     keyGenerator: (req) => `${req.ip}:${String(req.body?.username).toLowerCase().slice(0, 64)}`,
+    store: sharedStore("guess"),
   });
+  // These two count by address only, and behind the web client's proxy many people can share
+  // one. They stay per instance: a shared count could lock everyone out.
+  const googleLimit = limiter({ windowMs: 15 * 60 * 1000, limit: 10, skipSuccessfulRequests: true });
   const registerLimit = limiter({ windowMs: 60 * 60 * 1000, limit: config.registerHourlyLimit });
-  const accountLimit = limiter({ windowMs: 15 * 60 * 1000, limit: 20, keyGenerator: (req) => req.user.id });
+  const accountLimit = limiter({ windowMs: 15 * 60 * 1000, limit: 20, keyGenerator: (req) => req.user.id, store: sharedStore("account") });
 
   // Checks the password again before sensitive account changes.
   const confirmPassword = async (user: UserDocument, password: unknown) => {
-    if (typeof password !== "string" || !(await bcrypt.compare(password, user.password || DUMMY_HASH)) || !user.password)
+    if (typeof password !== "string" || !(await bcrypt.compare(password, user.password || DUMMY_PASSWORD)) || !user.password)
       throw new HttpError(403, "Current password is incorrect");
   };
 
@@ -93,16 +103,17 @@ export default (config: Config, { verifyGoogle }: { verifyGoogle: VerifyGoogle |
       if (!USERNAME.test(username))
         throw new HttpError(400, "Username must be 3-64 characters: letters, numbers or . _ + @ -");
       checkNewPassword(password);
-      if (await User.exists({ username })) throw new HttpError(409, "Username already taken");
+      if (await nameTaken(username)) throw new HttpError(409, "Username already taken");
       let user;
       try {
-        user = await User.create({ username, password: await bcrypt.hash(password, 12) });
+        user = await User.create({ username, password: await bcrypt.hash(password, PASSWORD_COST) });
       } catch (err) {
         if ((err as { code?: number }).code === 11000) throw new HttpError(409, "Username already taken");
         throw err;
       }
       // Shown once; only its hash is kept.
       const recoveryCode = await issueRecoveryCode(user);
+      await ensureDisplayName(user);
       startSession(res, user, { recoveryCode });
     }),
   );
@@ -113,8 +124,9 @@ export default (config: Config, { verifyGoogle }: { verifyGoogle: VerifyGoogle |
     asyncHandler(async (req, res) => {
       const { username, password } = readCredentials(req.body);
       const user = await User.findOne({ username });
-      const match = await bcrypt.compare(password, user?.password || DUMMY_HASH);
+      const match = await bcrypt.compare(password, user?.password || DUMMY_PASSWORD);
       if (!user?.password || !match) throw new HttpError(401, "Invalid username or password");
+      await ensureDisplayName(user);
       startSession(res, user);
     }),
   );
@@ -128,9 +140,9 @@ export default (config: Config, { verifyGoogle }: { verifyGoogle: VerifyGoogle |
         throw new HttpError(400, "Username and recovery code are required");
       checkNewPassword(newPassword);
       const user = await User.findOne({ username: username.trim() });
-      const match = await bcrypt.compare(normalizeCode(recoveryCode), user?.recoveryHash || DUMMY_HASH);
+      const match = await bcrypt.compare(normalizeCode(recoveryCode), user?.recoveryHash || DUMMY_CODE);
       if (!user?.recoveryHash || !match) throw new HttpError(401, "Username or recovery code is incorrect");
-      user.password = await bcrypt.hash(newPassword, 12);
+      user.password = await bcrypt.hash(newPassword, PASSWORD_COST);
       user.tokenVersion += 1;
       // A recovery code works once.
       const next = await issueRecoveryCode(user);
@@ -140,7 +152,7 @@ export default (config: Config, { verifyGoogle }: { verifyGoogle: VerifyGoogle |
 
   router.post(
     "/google",
-    guessLimit,
+    googleLimit,
     asyncHandler(async (req, res) => {
       if (!verifyGoogle) throw new HttpError(404, "Google sign-in is not set up");
       const { credential } = req.body || {};
@@ -155,6 +167,7 @@ export default (config: Config, { verifyGoogle }: { verifyGoogle: VerifyGoogle |
         if (await User.exists({ username })) username = `${username.slice(0, 55)}-g${crypto.randomBytes(3).toString("hex")}`;
         user = await User.create({ username, googleId: identity.sub });
       }
+      await ensureDisplayName(user, identity.name);
       startSession(res, user);
     }),
   );
@@ -168,7 +181,10 @@ export default (config: Config, { verifyGoogle }: { verifyGoogle: VerifyGoogle |
     "/me",
     auth,
     asyncHandler(async (req, res) => {
-      res.json({ user: publicUser(await current(req)) });
+      const user = await current(req);
+      // Accounts from before display names get theirs on their next visit.
+      await ensureDisplayName(user);
+      res.json({ user: publicUser(user) });
     }),
   );
 
@@ -181,7 +197,7 @@ export default (config: Config, { verifyGoogle }: { verifyGoogle: VerifyGoogle |
       await confirmPassword(user, req.body?.currentPassword);
       const next: unknown = req.body?.newPassword;
       checkNewPassword(next);
-      user.password = await bcrypt.hash(next, 12);
+      user.password = await bcrypt.hash(next, PASSWORD_COST);
       user.tokenVersion += 1;
       await user.save();
       startSession(res, user);

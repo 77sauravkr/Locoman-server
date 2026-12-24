@@ -98,14 +98,16 @@ route("post", "/api/chats/{chatId}/voice", "Chats", "Send a recording; returns t
 });
 
 const tripFields = { title: string(100), destination: string(100), startDate: { type: "string", format: "date" } };
+const paise = { type: "integer", description: "In paise" };
+const expense = body({ description: string(120), amount: paise, original: string(40), paidBy: string(64), splitAmong: strings }, ["description", "amount", "paidBy", "splitAmong"]);
 route("get", "/api/trips", "Trips", "Own and shared trips");
-route("post", "/api/trips", "Trips", "Create an empty trip", { request: body(tripFields, ["destination"]), errors: [400, 409] });
-route("post", "/api/trips/generate", "Trips", "Plan a trip with AI", { request: body({ ...tripFields, days: integer, budget: string(60), interests: string(300), notes: string(6000) }, ["destination", "days"]), errors: [400, 409, 429, 502] });
+route("post", "/api/trips", "Trips", "Create an empty trip", { request: body({ ...tripFields, budgetAmount: paise }, ["destination"]), errors: [400, 409] });
+route("post", "/api/trips/generate", "Trips", "Plan a trip with AI", { request: body({ ...tripFields, days: integer, budgetAmount: paise, budget: string(60), interests: string(300), notes: string(6000) }, ["destination", "days"]), errors: [400, 409, 429, 502] });
 route("post", "/api/trips/recommend", "Trips", "Suggest destinations", { request: body({ from: string(80), days: integer, budget: string(60), month: string(20), interests: string(300) }), errors: [429, 502] });
 route("post", "/api/trips/join", "Group", "Join with an invite token", { request: body({ token: string(64) }, ["token"]), errors: [404, 409, 429] });
 route("get", "/api/trips/{id}", "Trips", "One trip", { errors: [404] });
-route("patch", "/api/trips/{id}", "Trips", "Edit; needs the version the edit started from", {
-  request: body({ ...tripFields, version: integer, days: { type: "array", items: { type: "object" } }, people: strings, packing: { type: "array", items: { type: "object" } } }, ["version"]),
+route("patch", "/api/trips/{id}", "Trips", "Edit; plan changes need `version`, packing changes `packingVersion`, as they were when the edit started", {
+  request: body({ ...tripFields, budget: paise, version: integer, packingVersion: integer, days: { type: "array", items: { type: "object" } }, people: strings, packing: { type: "array", items: { type: "object" } } }),
   errors: [400, 404, 409],
 });
 route("delete", "/api/trips/{id}", "Trips", "Delete (owner)", { errors: [403, 404] });
@@ -121,7 +123,9 @@ route("post", "/api/trips/{id}/items/{itemId}/comments", "Group", "Comment on a 
 route("delete", "/api/trips/{id}/comments/{commentId}", "Group", "Delete a comment", { errors: [403, 404] });
 route("post", "/api/trips/{id}/public", "Group", "Turn the public page on (owner)", { errors: [403, 404] });
 route("delete", "/api/trips/{id}/public", "Group", "Turn the public page off (owner)", { errors: [403, 404] });
-route("post", "/api/trips/{id}/expenses", "Budget", "Add an expense (amount in paise)", { request: body({ description: string(120), amount: integer, paidBy: string(64), splitAmong: strings }, ["description", "amount", "paidBy", "splitAmong"]), errors: [400, 404, 409] });
+route("post", "/api/trips/{id}/expenses", "Budget", "Add an expense (amount in paise)", { request: expense, errors: [400, 404, 409] });
+route("put", "/api/trips/{id}/expenses/{expenseId}", "Budget", "Change an expense", { request: expense, errors: [400, 404] });
+route("post", "/api/trips/{id}/people", "Budget", "Add a name to split expenses with", { request: body({ name: string(64) }, ["name"]), errors: [400, 404, 409] });
 route("delete", "/api/trips/{id}/expenses/{expenseId}", "Budget", "Remove an expense", { errors: [404] });
 
 route("get", "/api/places/weather", "Places", "Seven day forecast", { query: ["q"], errors: [400, 404, 429, 502] });

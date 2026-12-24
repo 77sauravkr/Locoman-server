@@ -1,4 +1,4 @@
-import type { TripDay } from "../types";
+import type { TripDay, TripItem } from "../types";
 import crypto from "node:crypto";
 
 const MAX_DAYS = 30;
@@ -16,6 +16,13 @@ const isDate = (value: unknown): value is string =>
 
 // Used for both user edits and AI output: neither is trusted to have the right shape.
 function cleanDays(days: unknown): TripDay[] {
+  // Votes and comments belong to an id, so no two places may share one.
+  const used = new Set<string>();
+  const ownId = (id: unknown) => {
+    const next = typeof id === "string" && /^[a-f0-9]{1,32}$/.test(id) && !used.has(id) ? id : newId();
+    used.add(next);
+    return next;
+  };
   return list(days, MAX_DAYS).map((d, i) => ({
     title: text(d?.title, 100) || `Day ${i + 1}`,
     items: list(d?.items, MAX_ITEMS)
@@ -23,7 +30,7 @@ function cleanDays(days: unknown): TripDay[] {
         const lat = coordinate(it?.lat, 90);
         const lng = coordinate(it?.lng, 180);
         return {
-          id: /^[a-f0-9]{1,32}$/.test(it?.id) ? it.id : newId(),
+          id: ownId(it?.id),
           time: text(it?.time, 20),
           name: text(it?.name, 120),
           notes: text(it?.notes, 500),
@@ -33,6 +40,24 @@ function cleanDays(days: unknown): TripDay[] {
       .filter((it) => it.name),
   }));
 }
+
+// Gives places the AI kept their old id, so their votes and comments stay. Each old id is
+// used once: a plan can have "Breakfast" on every day.
+function keepIds(before: { items: Pick<TripItem, "id" | "name">[] }[], after: TripDay[]): TripDay[] {
+  const ids = new Map<string, string[]>();
+  for (const { id, name } of before.flatMap((d) => d.items)) {
+    const key = String(name).toLowerCase();
+    ids.set(key, [...(ids.get(key) || []), id]);
+  }
+  return after.map((day) => ({
+    ...day,
+    items: day.items.map((item) => ({ ...item, id: ids.get(item.name.toLowerCase())?.shift() || newId() })),
+  }));
+}
+
+// Whole paise, or undefined when it is not a usable amount.
+const cleanAmount = (value: unknown) =>
+  Number.isInteger(value) && (value as number) > 0 && (value as number) <= 1_000_000_000 ? (value as number) : undefined;
 
 const cleanPeople = (people: unknown): string[] => [...new Set(list(people, MAX_PEOPLE).map((p) => text(p, 64)).filter(Boolean))];
 
@@ -56,4 +81,4 @@ const cleanIdeas = (ideas: unknown) =>
     }))
     .filter((i) => i.place);
 
-export { newId, text, cleanDays, cleanPeople, cleanPacking, cleanIdeas, isDate };
+export { MAX_PEOPLE, newId, text, cleanDays, keepIds, cleanAmount, cleanPeople, cleanPacking, cleanIdeas, isDate };

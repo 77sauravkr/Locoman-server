@@ -7,9 +7,9 @@ function createGoogleVerifier(clientId: string): VerifyGoogle | null {
   const client = new OAuth2Client(clientId);
   return async (credential) => {
     const ticket = await client.verifyIdToken({ idToken: credential, audience: clientId });
-    const { sub, email, email_verified: verified } = ticket.getPayload() ?? {};
+    const { sub, email, email_verified: verified, given_name: name } = ticket.getPayload() ?? {};
     if (!sub || !email || !verified) throw new Error("Unverified Google account");
-    return { sub, email };
+    return { sub, email, name };
   };
 }
 

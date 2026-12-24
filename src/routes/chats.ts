@@ -1,10 +1,11 @@
 import type { Request } from "express";
 import type { Logger } from "pino";
 import type { Ai, Config, Image, Location, Turn, UpstreamError } from "../types";
+import crypto from "node:crypto";
 import express from "express";
 import multer from "multer";
 import Chat from "../../models/Chat";
-import { limiter, dailyQuota } from "../middleware/limits";
+import { limiter, dailyQuota, refundIfOutage } from "../middleware/limits";
 import { HttpError, asyncHandler } from "../middleware/errors";
 import { logger } from "../lib/logger";
 
@@ -116,12 +117,22 @@ export default ({ config, ai }: { config: Config; ai: Ai }) => {
 
   type Filter = ReturnType<typeof mine>;
 
-  const saveExchange = async (filter: Filter, question: string, answer: string, image = false) => {
-    const chat = (await Chat.findOne(filter)) || new Chat({ ...filter, messages: [] });
+  // A new chat's _id comes from its owner and chat id, so two first messages sent at the same
+  // moment cannot create it twice: the second one fails, and is then added to the first.
+  const newChat = (filter: Filter) =>
+    new Chat({ ...filter, _id: crypto.createHash("sha256").update(`${filter.user}:${filter.chatId}`).digest("hex").slice(0, 24), messages: [] });
+
+  const saveExchange = async (filter: Filter, question: string, answer: string, image = false, retry = true): Promise<{ title: string; messages: object[] }> => {
+    const chat = (await Chat.findOne(filter)) || newChat(filter);
     if (!chat.title || chat.title === "New Chat") chat.title = titleFrom(question);
     // Photos are not stored, only the fact that one was sent.
     chat.messages.push({ role: "user", text: question, ...(image && { image: true }) }, { role: "bot", text: answer });
-    await chat.save();
+    try {
+      await chat.save();
+    } catch (err) {
+      if (retry && (err as { code?: number }).code === 11000) return saveExchange(filter, question, answer, image, false);
+      throw err;
+    }
     return { title: chat.title, messages: chat.messages.slice(-2).map(publicMessage) };
   };
 
@@ -200,6 +211,7 @@ export default ({ config, ai }: { config: Config; ai: Ai }) => {
       const send = (data: object) => res.writableEnded || res.destroyed || res.write(`data: ${JSON.stringify(data)}\n\n`);
 
       let answer = "";
+      let interrupted = "";
       try {
         for await (const delta of ai.streamReply(history, { signal: abort.signal, location })) {
           answer += delta;
@@ -208,14 +220,19 @@ export default ({ config, ai }: { config: Config; ai: Ai }) => {
         if (!answer) throw new Error("Empty reply from model");
       } catch (err) {
         if (!abort.signal.aborted) {
-          send({ error: aiError(err, req.log).message });
-          return res.end();
+          const { message } = aiError(err, req.log);
+          if (!answer) {
+            await refundIfOutage(req, err);
+            send({ error: message });
+            return res.end();
+          }
+          interrupted = "The answer stopped early. What arrived is saved; ask again for the rest.";
         }
       }
-      // If the user pressed Stop, keep what was already generated.
+      // If the user pressed Stop or the AI failed part way, keep what was already generated.
       if (answer) {
         try {
-          send({ done: true, ...(await saveExchange(filter, text, answer, Boolean(image))) });
+          send({ done: true, ...(interrupted && { interrupted }), ...(await saveExchange(filter, text, answer, Boolean(image))) });
         } catch (err) {
           req.log.error({ err }, "Saving chat failed");
           send({ error: "Reply could not be saved." });
@@ -246,6 +263,7 @@ export default ({ config, ai }: { config: Config; ai: Ai }) => {
         for await (const delta of ai.streamReply(await historyFor(filter, question))) answer += delta;
         if (!answer) throw new Error("Empty reply from model");
       } catch (err) {
+        await refundIfOutage(req, err);
         // 4xx messages are safe to show; anything from the AI service is reworded.
         throw aiError(err, req.log);
       }

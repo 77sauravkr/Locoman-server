@@ -17,6 +17,8 @@ const expense = new mongoose.Schema(
     id: String,
     description: String,
     amount: Number, // in the smallest unit (paise), so sums stay exact
+    // What was typed when it was not rupees, for example "20 USD".
+    original: String,
     paidBy: String,
     splitAmong: [String],
     createdBy: String,
@@ -31,6 +33,7 @@ const tripSchema = new mongoose.Schema(
     title: { type: String, required: true },
     destination: String,
     startDate: String, // YYYY-MM-DD
+    budget: Number, // whole trip, in paise
     days: [day],
     packing: [packingItem],
     votes: [vote],
@@ -40,6 +43,8 @@ const tripSchema = new mongoose.Schema(
     expenses: [expense],
     inviteToken: { type: String, index: { unique: true, sparse: true } },
     version: { type: Number, default: 1 },
+    // Counted apart from the plan, so ticking an item does not get in the way of plan edits.
+    packingVersion: { type: Number, default: 0 },
   },
   { timestamps: true },
 );

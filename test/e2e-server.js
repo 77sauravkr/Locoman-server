@@ -29,6 +29,7 @@ const days = [
 const ai = {
   async *streamReply(history) {
     yield "Fake guide answer about ";
+    if (history.at(-1).content === "break off") throw Object.assign(new Error("fake outage"), { status: 503 });
     yield history.at(-1).content;
   },
   transcribe: async () => "Best food in Jaipur?",
@@ -42,7 +43,7 @@ const ai = {
 
 const places = {
   weather: async (place) => ({ place, days: [] }),
-  rates: async (base) => ({ base, rates: { [base]: 1 } }),
+  rates: async (base) => ({ base, rates: { [base]: 1, INR: base === "INR" ? 1 : 80 } }),
   locate: async () => ({ lat: 26.9, lng: 75.8, label: "Jaipur" }),
 };
 

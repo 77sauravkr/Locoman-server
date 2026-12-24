@@ -81,13 +81,23 @@ const ideasPrompt = ({ from, days, budget, month, interests }: IdeasRequest) =>
     .filter(Boolean)
     .join("\n");
 
-const revisePrompt = ({ destination, days, instruction }: ReviseRequest) =>
+// The weekday matters: many sights close on a fixed day of the week.
+const datesLine = (startDate?: string | null) =>
+  startDate &&
+  `The trip starts on ${new Date(`${startDate}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })}. ` +
+    "Fit the plan to the usual weather in that season, avoid places on their weekly closing day and mention festivals on those dates.";
+
+const revisePrompt = ({ destination, startDate, budget, days, instruction }: ReviseRequest) =>
   [
     `This is a trip itinerary for ${destination} as JSON:`,
     JSON.stringify(days),
+    datesLine(startDate),
+    budget && `Budget for the whole trip: ${budget}.`,
     `Change it as the traveller asks: ${instruction}`,
     "Return the whole itinerary. Keep everything the request does not affect exactly as it is.",
-  ].join("\n");
+  ]
+    .filter(Boolean)
+    .join("\n");
 
 const packingPrompt = ({ destination, startDate, days, activities }: PackingRequest) =>
   [
@@ -98,9 +108,10 @@ const packingPrompt = ({ destination, startDate, days, activities }: PackingRequ
     .filter(Boolean)
     .join("\n");
 
-function planPrompt({ destination, days, budget, interests, notes }: PlanRequest) {
+function planPrompt({ destination, days, startDate, budget, interests, notes }: PlanRequest) {
   return [
     `Plan a ${days}-day trip to ${destination}.`,
+    datesLine(startDate),
     budget && `Budget: ${budget}.`,
     interests && `Interests: ${interests}.`,
     notes && `Follow this earlier suggestion where it makes sense:\n${notes}`,
@@ -122,40 +133,44 @@ const toContents = (history: Turn[]) =>
 // Busy, overloaded or out of quota: worth trying the other model.
 const BUSY = new Set([429, 500, 503, 504]);
 const LAST_TRY_MS = 45_000;
+// Longest pause inside an answer. A long answer that keeps coming is never cut off.
+const STALLED_MS = 30_000;
 
-// Calls one model; `answered` is called when its first output arrives.
+// Calls one model; `answered` is called whenever output arrives.
 type Attempt = (model: string, signal: AbortSignal, answered: () => void) => AsyncIterable<string>;
-type AiConfig = Pick<Config, "geminiApiKey" | "geminiBaseUrl" | "model" | "fallbackModel" | "modelTimeoutMs">;
+type AiConfig = Pick<Config, "geminiApiKey" | "geminiBaseUrl" | "model" | "fallbackModel" | "modelTimeoutMs"> & { modelStalledMs?: number };
 
 function createAi(config: Omit<AiConfig, "geminiBaseUrl"> & { geminiBaseUrl?: string }): Ai {
   const client = new GoogleGenAI({
     apiKey: config.geminiApiKey,
     apiVersion: "v1beta",
-    httpOptions: { timeout: 60_000, ...(config.geminiBaseUrl && { baseUrl: config.geminiBaseUrl }) },
+    // No `timeout` here: it would limit the whole answer, not the wait. tryModels has the limits.
+    httpOptions: config.geminiBaseUrl ? { baseUrl: config.geminiBaseUrl } : {},
   });
   const models = [...new Set([config.model, config.fallbackModel])].filter(Boolean);
 
   // Calls run(model, signal, answered) until one model works. An overloaded model can also
-  // just hang, so each has a time limit that stops once it starts to answer.
+  // just hang, so each has a time limit for its first output and then for every pause.
   async function* tryModels(
     run: Attempt,
     userSignal?: AbortSignal,
-    { order = models, firstLimitMs = config.modelTimeoutMs } = {},
+    { order = models, firstLimitMs = config.modelTimeoutMs, stalledMs = config.modelStalledMs ?? STALLED_MS } = {},
   ): AsyncGenerator<string> {
     for (let i = 0; ; i++) {
       const last = i === order.length - 1;
       const limit = new AbortController();
-      const timer = setTimeout(() => limit.abort(), last ? LAST_TRY_MS : firstLimitMs);
+      let timer = setTimeout(() => limit.abort(), last ? LAST_TRY_MS : firstLimitMs);
       let started = false;
       const answered = () => {
         started = true;
         clearTimeout(timer);
+        timer = setTimeout(() => limit.abort(), stalledMs);
       };
       try {
         const signal = userSignal ? AbortSignal.any([userSignal, limit.signal]) : limit.signal;
         yield* run(order[i], signal, answered);
         // Some versions end the stream quietly when aborted.
-        if (!started && limit.signal.aborted) throw new Error("Model timed out");
+        if (limit.signal.aborted) throw new Error("Model timed out");
         return;
       } catch (caught) {
         let err = caught as UpstreamError;

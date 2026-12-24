@@ -33,6 +33,7 @@ export interface Turn {
 export interface PlanRequest {
   destination: string;
   days: number;
+  startDate?: string;
   budget?: string;
   interests?: string;
   notes?: string;
@@ -46,6 +47,8 @@ export interface IdeasRequest {
 }
 export interface ReviseRequest {
   destination?: string | null;
+  startDate?: string | null;
+  budget?: string;
   days: TripDay[];
   instruction: string;
 }
@@ -73,7 +76,7 @@ export interface Places {
   locate(query: string): Promise<object | null>;
 }
 
-export type VerifyGoogle = (credential: string) => Promise<{ sub: string; email: string }>;
+export type VerifyGoogle = (credential: string) => Promise<{ sub: string; email: string; name?: string }>;
 
 // An error from an outside service, which may carry an HTTP status.
 export type UpstreamError = Error & { status?: number };
